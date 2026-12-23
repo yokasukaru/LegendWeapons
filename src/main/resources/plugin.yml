@@ -1,0 +1,13 @@
+name: LegendWeapons
+version: '1.0'
+main: yoka.legend.LegendWeapons
+api-version: '1.21'
+author: yoka_sl
+commands:
+  legend:
+    description: Ambil senjata legend
+    usage: /legend <1-10|all> [player]
+    permission: legend.give
+permissions:
+  legend.give:
+    default: op
