@@ -72,6 +72,10 @@ public class LegendWeapons extends JavaPlugin implements Listener {
             }
             return false;
         }
+        if (args[0].equalsIgnoreCase("damage") || args[0].equalsIgnoreCase("cd")) {
+            setValue(sender, args);
+            return true;
+        }
         Player target = args.length > 1 ? Bukkit.getPlayerExact(args[1])
                 : sender instanceof Player p ? p : null;
         if (target == null) {
@@ -90,6 +94,26 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         } catch (NumberFormatException e) {
             return false;
         }
+    }
+
+    /** /legend damage <1-7> <angka>  atau  /legend cd <1-8> <detik> */
+    private void setValue(CommandSender sender, String[] args) {
+        String type = args[0].toLowerCase(Locale.ROOT);
+        int max = type.equals("damage") ? 7 : 8;
+        try {
+            int no = Integer.parseInt(args[1]);
+            int value = Integer.parseInt(args[2]);
+            if (no < 1 || no > max || value < 0 || value > 1000) throw new NumberFormatException();
+            getConfig().set(type + "." + no, value);
+            saveConfig();
+            sender.sendMessage(WEAPONS.get(no - 1).name() + ": " + type + " = " + value);
+        } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
+            sender.sendMessage("Pakai: /legend " + type + " <1-" + max + "> <angka 0-1000>");
+        }
+    }
+
+    private int damage(int id, int normal) {
+        return getConfig().getInt("damage." + (id + 1), normal);
     }
 
     private void give(Player player, int id) {
@@ -121,7 +145,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
             p.sendActionBar(Component.text("Cooldown " + ((until - now) / 1000 + 1) + " detik", NamedTextColor.RED));
             return false;
         }
-        cooldowns.put(key, now + WEAPONS.get(id).cooldown() * 1000L);
+        cooldowns.put(key, now + getConfig().getInt("cd." + (id + 1), WEAPONS.get(id).cooldown()) * 1000L);
         return true;
     }
 
@@ -137,11 +161,11 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         switch (id) {
             case 0 -> dragon(p);
             case 1 -> blackHole(p);
-            case 2 -> flying(p, Particle.SWEEP_ATTACK, 10, 20, false, false);
+            case 2 -> flying(p, Particle.SWEEP_ATTACK, damage(2, 10), 20, false, false);
             case 3 -> stopTime(p);
             case 4 -> sakura(p);
-            case 5 -> flying(p, Particle.END_ROD, 12, 18, true, false);
-            case 6 -> flying(p, Particle.ELECTRIC_SPARK, 10, 16, true, true);
+            case 5 -> flying(p, Particle.END_ROD, damage(5, 12), 18, true, false);
+            case 6 -> flying(p, Particle.ELECTRIC_SPARK, damage(6, 10), 16, true, true);
             default -> { }
         }
     }
@@ -183,7 +207,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
             Location at = p.getEyeLocation().add(dir.clone().multiply(d));
             at.getWorld().spawnParticle(Particle.FLAME, at, 30, d * 0.1, d * 0.1, d * 0.1, 0.02);
             for (LivingEntity le : near(p, at, 1.5)) {
-                if (done.add(le) && hit(p, le, 8)) le.setFireTicks(100);
+                if (done.add(le) && hit(p, le, damage(0, 8))) le.setFireTicks(100);
             }
         }
     }
@@ -204,7 +228,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
                 }
                 center.getWorld().spawnParticle(Particle.PORTAL, center, 80, 0.5, 0.5, 0.5, 1);
                 for (LivingEntity le : near(p, center, 7)) {
-                    if (ticks % 20 == 0 && !hit(p, le, 3)) continue;
+                    if (ticks % 20 == 0 && !hit(p, le, damage(1, 3))) continue;
                     Vector pull = center.toVector().subtract(le.getLocation().toVector());
                     if (pull.lengthSquared() > 1) le.setVelocity(pull.normalize().multiply(0.45));
                 }
@@ -262,7 +286,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         p.getWorld().playSound(p.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 1f, 0.5f);
         List<Mob> mine = new ArrayList<>();
         for (LivingEntity le : near(p, p.getLocation(), 8)) {
-            if (!hit(p, le, 1)) continue;
+            if (!hit(p, le, damage(3, 1))) continue;
             le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 9));
             le.setVelocity(new Vector());
             le.getWorld().spawnParticle(Particle.END_ROD, le.getLocation().add(0, 1, 0), 20, 0.4, 0.8, 0.4, 0);
@@ -293,7 +317,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
                 }
                 p.getWorld().spawnParticle(Particle.CHERRY_LEAVES, p.getLocation().add(0, 1, 0), 25, 0.6, 0.6, 0.6, 0);
                 for (LivingEntity le : near(p, p.getLocation(), 2)) {
-                    if (done.add(le)) hit(p, le, 8);
+                    if (done.add(le)) hit(p, le, damage(4, 8));
                 }
             }
         }.runTaskTimer(this, 0, 1);
