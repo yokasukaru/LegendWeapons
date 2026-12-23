@@ -23,7 +23,10 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.*;
 import java.util.function.IntConsumer;
@@ -51,6 +54,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
     private final Map<String, Long> cooldowns = new HashMap<>();
     private final Set<Mob> frozen = new HashSet<>();
     private boolean skillDamage;
+    private final Set<ItemDisplay> effects = new HashSet<>();
     private final Map<UUID, Long> auraTime = new HashMap<>();
     private boolean lastHitAllowed;
     private Entity lastTarget;
@@ -64,6 +68,8 @@ public class LegendWeapons extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        effects.forEach(Entity::remove);
+        effects.clear();
         frozen.forEach(m -> m.setAI(true));
         frozen.clear();
     }
@@ -251,6 +257,15 @@ public class LegendWeapons extends JavaPlugin implements Listener {
             final Set<LivingEntity> done = new HashSet<>();
             boolean back;
             int step;
+            final ItemDisplay ghost = fx(particle == Particle.SWEEP_ATTACK ? "fx_moon"
+                    : particle == Particle.END_ROD ? "fx_bird" : "fx_hammer", p.getEyeLocation(),
+                    particle == Particle.ELECTRIC_SPARK ? 1.6f : 1.2f);
+
+            @Override
+            public synchronized void cancel() {
+                removeFx(ghost);
+                super.cancel();
+            }
 
             @Override
             public void run() {
@@ -279,7 +294,11 @@ public class LegendWeapons extends JavaPlugin implements Listener {
                 if (back) step++;
                 at.getWorld().spawnParticle(particle, at, 6, 0.2, 0.2, 0.2, 0);
                 Vector face = back ? p.getEyeLocation().toVector().subtract(at.toVector()) : dir.clone();
-                if (face.lengthSquared() > 0.01) projectileSpirit(particle, at, face.normalize(), step);
+                if (face.lengthSquared() > 0.01) {
+                    ghost.teleport(at.clone().setDirection(face));
+                    if (particle == Particle.ELECTRIC_SPARK) pose(ghost, 1.6f, new Quaternionf().rotateX(step * 0.9f));
+                    if (particle == Particle.END_ROD) flap(ghost, 1.3f, step);
+                }
                 for (LivingEntity le : near(p, at, 1.6)) {
                     if (done.add(le) && hit(p, le, damage) && lightning) {
                         le.getWorld().strikeLightningEffect(le.getLocation());
@@ -335,8 +354,15 @@ public class LegendWeapons extends JavaPlugin implements Listener {
     public void onShoot(EntityShootBowEvent e) {
         if (!(e.getEntity() instanceof Player p) || idOf(e.getBow()) != 7) return;
         if (!(e.getProjectile() instanceof AbstractArrow arrow) || !ready(p, 7)) return;
+        ItemDisplay ring = fx("fx_galaxy", arrow.getLocation(), 0.6f);
         new BukkitRunnable() {
             int ticks;
+
+            @Override
+            public synchronized void cancel() {
+                removeFx(ring);
+                super.cancel();
+            }
 
             @Override
             public void run() {
@@ -345,7 +371,9 @@ public class LegendWeapons extends JavaPlugin implements Listener {
                     return;
                 }
                 arrow.getWorld().spawnParticle(Particle.END_ROD, arrow.getLocation(), 3, 0.1, 0.1, 0.1, 0);
-                galaxySpirit(arrow, ticks);
+                Vector way = arrow.getVelocity();
+                if (way.lengthSquared() > 0.01) ring.teleport(arrow.getLocation().setDirection(way));
+                pose(ring, 0.6f, new Quaternionf().rotateZ(ticks * 0.6f));
                 if (ticks < 4) return;
                 near(p, arrow.getLocation(), 8).stream()
                         .filter(le -> arrow.getLocation().getWorld() == le.getWorld())
@@ -394,38 +422,52 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         p.sendActionBar(Component.text("Jiwa terkumpul: " + kills, NamedTextColor.DARK_PURPLE));
     }
 
-    // ================= ROH SENJATA (partikel) =================
+    // ================= ROH SENJATA (model 3D) =================
 
-    private static Color rgb(int hex) {
-        return Color.fromRGB(hex);
+    private ItemDisplay fx(String model, Location at, float scale) {
+        ItemStack item = new ItemStack(Material.PAPER);
+        ItemMeta meta = item.getItemMeta();
+        meta.setItemModel(new NamespacedKey("yoka", model));
+        item.setItemMeta(meta);
+        ItemDisplay display = at.getWorld().spawn(at, ItemDisplay.class, d -> {
+            d.setItemStack(item);
+            d.setPersistent(false);
+            d.setBrightness(new Display.Brightness(15, 15));
+            d.setTeleportDuration(2);
+            d.setInterpolationDuration(2);
+        });
+        pose(display, scale, new Quaternionf());
+        effects.add(display);
+        return display;
     }
 
-    private void dot(Location at, int hex, float size) {
-        at.getWorld().spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, new Particle.DustOptions(rgb(hex), size));
+    private void pose(ItemDisplay d, float scale, Quaternionf rotation) {
+        pose(d, new Vector3f(scale, scale, scale), rotation);
     }
 
-    private void stroke(Location a, Location b, int hex, float size) {
-        Vector d = b.toVector().subtract(a.toVector());
-        int n = Math.max(1, (int) (d.length() / 0.18));
-        for (int i = 0; i <= n; i++) dot(a.clone().add(d.clone().multiply((double) i / n)), hex, size);
+    private void pose(ItemDisplay d, Vector3f scale, Quaternionf rotation) {
+        d.setInterpolationDelay(0);
+        d.setTransformation(new Transformation(new Vector3f(), rotation, scale, new Quaternionf()));
     }
 
-    /** Titik relatif: depan, kanan, atas. */
-    private Location rel(Location o, Vector f, double front, double right, double up) {
-        Vector r = f.clone().crossProduct(new Vector(0, 1, 0));
-        if (r.lengthSquared() < 0.001) r = new Vector(1, 0, 0);
-        r.normalize();
-        Vector u = r.clone().crossProduct(f).normalize();
-        return o.clone().add(f.clone().multiply(front)).add(r.multiply(right)).add(u.multiply(up));
+    private void flap(ItemDisplay d, float scale, int t) {
+        float wide = scale * (0.75f + 0.35f * (float) Math.abs(Math.sin(t * 0.7)));
+        pose(d, new Vector3f(wide, scale, scale), new Quaternionf());
     }
 
-    private void anim(int ticks, IntConsumer frame) {
+    private void removeFx(ItemDisplay d) {
+        d.remove();
+        effects.remove(d);
+    }
+
+    private void anim(int ticks, IntConsumer frame, ItemDisplay... models) {
         new BukkitRunnable() {
             int t;
 
             @Override
             public void run() {
                 if (t >= ticks) {
+                    for (ItemDisplay d : models) removeFx(d);
                     cancel();
                     return;
                 }
@@ -442,166 +484,124 @@ public class LegendWeapons extends JavaPlugin implements Listener {
     }
 
     private Location serpent(Location o, Vector f, double d) {
-        return rel(o, f, d, Math.sin(d * 0.9) * 0.9, Math.cos(d * 0.7) * 0.5);
+        Vector r = f.clone().crossProduct(new Vector(0, 1, 0));
+        if (r.lengthSquared() < 0.001) r = new Vector(1, 0, 0);
+        r.normalize();
+        Vector u = r.clone().crossProduct(f).normalize();
+        return o.clone().add(f.clone().multiply(d))
+                .add(r.multiply(Math.sin(d * 0.8) * 0.8))
+                .add(u.multiply(Math.cos(d * 0.6) * 0.5));
     }
 
     private void dragonSpirit(Player p) {
-        Location o = p.getEyeLocation().add(0, -0.3, 0);
+        Location o = p.getEyeLocation().add(0, -0.4, 0);
         Vector f = o.getDirection();
-        anim(24, t -> {
-            double head = 2 + t * 0.5;
-            for (int i = 1; i <= 16; i++) {
-                double d = head - i * 0.35;
-                if (d < 0.5) break;
-                Location body = serpent(o, f, d);
-                dot(body, i % 2 == 0 ? 0xD81E05 : 0xFF7A00, 2.2f - i * 0.09f);
-                dot(body.clone().add(0, 0.3, 0), 0xFFD030, 0.8f);
-                if (i == 4) {
-                    double flap = Math.sin(t * 0.8) * 0.9;
-                    for (int side : new int[]{-1, 1}) {
-                        Location tip = rel(body, f, -0.8, side * 2.4, 0.6 + flap);
-                        Location mid = rel(body, f, 0.3, side * 1.2, 0.9 + flap / 2);
-                        stroke(body, mid, 0xB01000, 1.2f);
-                        stroke(mid, tip, 0xFF5000, 1.2f);
-                        stroke(tip, rel(body, f, -1.2, side * 0.8, -0.1), 0xFF9000, 0.9f);
-                    }
-                }
+        o.setDirection(f);
+        ItemDisplay[] parts = new ItemDisplay[14];
+        parts[0] = fx("fx_dragon_head", serpent(o, f, 3), 1.7f);
+        for (int i = 1; i <= 11; i++) {
+            parts[i] = fx("fx_dragon_body", serpent(o, f, 1), 1.4f - i * 0.085f);
+        }
+        parts[12] = fx("fx_wing_l", serpent(o, f, 1), 2f);
+        parts[13] = fx("fx_wing_r", serpent(o, f, 1), 2f);
+        anim(36, t -> {
+            double head = 3 + t * 0.4;
+            for (int i = 0; i <= 11; i++) {
+                double d = Math.max(0.3, head - i * 0.65 - (i > 0 ? 0.3 : 0));
+                Location at = serpent(o, f, d);
+                at.setDirection(serpent(o, f, d + 0.3).toVector().subtract(at.toVector()));
+                parts[i].teleport(at);
             }
-            Location h = serpent(o, f, head);
-            Location nose = rel(h, f, 0.9, 0, -0.05);
-            double jaw = 0.25 + Math.abs(Math.sin(t * 0.5)) * 0.3;
-            for (int side : new int[]{-1, 1}) {
-                Location cheek = rel(h, f, 0, side * 0.45, 0.1);
-                stroke(cheek, nose, 0xFF3000, 1.4f);
-                stroke(cheek, rel(h, f, 0.8, 0, -jaw), 0xC01800, 1.2f);
-                stroke(rel(h, f, 0, side * 0.3, 0.35), rel(h, f, -0.8, side * 0.7, 0.95), 0xFFE070, 1.0f);
-                dot(rel(h, f, 0.25, side * 0.25, 0.3), 0xFFFF40, 1.6f);
-            }
-            h.getWorld().spawnParticle(Particle.FLAME, nose, 6, 0.15, 0.15, 0.15, 0.04);
-        });
+            float angle = (float) Math.sin(t * 0.6) * 0.7f;
+            Location shoulder = parts[2].getLocation();
+            parts[12].teleport(shoulder);
+            parts[13].teleport(shoulder);
+            pose(parts[12], 2f, new Quaternionf().rotateZ(angle));
+            pose(parts[13], 2f, new Quaternionf().rotateZ(-angle));
+            Location mouth = serpent(o, f, head + 1.3);
+            mouth.getWorld().spawnParticle(Particle.FLAME, mouth, 14, 0.25, 0.25, 0.25, 0.06);
+        }, parts);
     }
 
     private void holeSpirit(Location c, int ticks) {
-        for (int arm = 0; arm < 4; arm++) {
-            for (int i = 0; i < 18; i++) {
-                double r = 0.4 + i * 0.17;
-                double a = arm * Math.PI / 2 + i * 0.28 - ticks * 0.18;
-                dot(c.clone().add(Math.cos(a) * r, Math.sin(a * 2) * 0.12, Math.sin(a) * r),
-                        i < 6 ? 0x14001E : (i < 12 ? 0x6A1FB0 : 0xD58CFF), 1.4f);
-            }
-        }
-        for (int i = 0; i < 24; i++) {
-            double a = i * Math.PI / 12;
-            dot(c.clone().add(Math.cos(a) * 0.6, Math.sin(a) * 0.6, 0), 0x2A0050, 1.5f);
-        }
-    }
-
-    private void projectileSpirit(Particle kind, Location at, Vector f, int step) {
-        if (step < 2) return;
-        if (kind == Particle.SWEEP_ATTACK) { // roh bulan sabit
-            for (int i = -12; i <= 12; i++) {
-                double a = i * Math.PI / 18;
-                double thick = Math.cos(i * Math.PI / 26);
-                dot(rel(at, f, 0, Math.sin(a) * 1.8, Math.cos(a) * 1.8 - 0.9), 0xD8E6FF, 1.3f);
-                dot(rel(at, f, -0.3, Math.sin(a) * 1.8, Math.cos(a) * 1.8 - 0.9 - thick * 0.6), 0x6F8CFF, 1.0f);
-            }
-        } else if (kind == Particle.END_ROD) { // roh burung emas
-            double flap = Math.sin(step * 0.9) * 0.7;
-            for (int side : new int[]{-1, 1}) {
-                Location mid = rel(at, f, -0.3, side * 1.0, 0.4 + flap / 2);
-                Location tip = rel(at, f, -1.1, side * 2.1, flap);
-                stroke(at, mid, 0xFFF2A0, 1.2f);
-                stroke(mid, tip, 0xFFC020, 1.2f);
-                stroke(mid, rel(at, f, -1.3, side * 0.9, flap / 3), 0xFFD860, 0.8f);
-            }
-            stroke(at, rel(at, f, -1.8, 0, 0), 0xFFB000, 1.0f);
-            dot(rel(at, f, 0.5, 0, 0.1), 0xFFFFFF, 1.6f);
-        } else { // roh palu petir raksasa
-            Location head = rel(at, f, 0, 0, 0.4);
-            for (int side : new int[]{-1, 1}) {
-                stroke(rel(head, f, 0, -1.0, side * 0.55), rel(head, f, 0, 1.0, side * 0.55), 0x9FD8FF, 1.3f);
-                stroke(rel(head, f, 0, side * 1.0, -0.55), rel(head, f, 0, side * 1.0, 0.55), 0x9FD8FF, 1.3f);
-            }
-            stroke(rel(head, f, 0, 0, -0.55), rel(head, f, 0, 0, -1.8), 0x3D7DFF, 1.2f);
-            head.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, head, 12, 0.8, 0.6, 0.8, 0.1);
-        }
+        if (ticks != 0) return;
+        ItemDisplay core = fx("fx_hole_core", c, 1f);
+        ItemDisplay inner = fx("fx_hole_disk", c, 1f);
+        ItemDisplay outer = fx("fx_hole_disk", c, 2f);
+        anim(60, t -> {
+            float grow = Math.min(1f, (t + 1) / 10f) * Math.min(1f, (60 - t) / 8f);
+            pose(core, 1.3f * grow, new Quaternionf().rotateXYZ(t * 0.2f, t * 0.3f, 0));
+            pose(inner, 1.3f * grow, new Quaternionf().rotateY(t * 0.45f));
+            pose(outer, 2.4f * grow, new Quaternionf().rotateZ(0.35f).rotateY(t * 0.22f));
+            c.getWorld().spawnParticle(Particle.REVERSE_PORTAL, c, 20, 0.3, 0.3, 0.3, 0.3);
+        }, core, inner, outer);
     }
 
     private void clockSpirit(Player p) {
-        Location c = p.getLocation().add(0, 0.15, 0);
+        Location c = p.getLocation().add(0, 0.12, 0);
+        c.setYaw(0);
+        c.setPitch(0);
+        ItemDisplay face = fx("fx_clock", c, 5f);
+        ItemDisplay longHand = fx("fx_hand", c.clone().add(0, 0.05, 0), 3.5f);
+        ItemDisplay shortHand = fx("fx_hand", c.clone().add(0, 0.1, 0), 2.3f);
         anim(60, t -> {
-            if (t % 3 != 0) return;
-            for (int i = 0; i < 72; i++) {
-                double a = i * Math.PI / 36;
-                dot(c.clone().add(Math.cos(a) * 6, 0, Math.sin(a) * 6), 0x40F0F0, 1.2f);
-            }
-            for (int i = 0; i < 12; i++) {
-                double a = i * Math.PI / 6;
-                stroke(c.clone().add(Math.cos(a) * 5, 0, Math.sin(a) * 5),
-                        c.clone().add(Math.cos(a) * 5.8, 0, Math.sin(a) * 5.8), 0xFFD040, 1.3f);
-            }
-            double big = t * 0.04;
-            stroke(c, c.clone().add(Math.cos(big) * 4.5, 0, Math.sin(big) * 4.5), 0xFFFFFF, 1.2f);
-            stroke(c, c.clone().add(Math.cos(big / 6) * 2.8, 0, Math.sin(big / 6) * 2.8), 0xFFD040, 1.5f);
-        });
+            pose(face, 5f * Math.min(1f, (t + 1) / 8f), new Quaternionf());
+            pose(longHand, 3.5f, new Quaternionf().rotateY(-t * 0.1f));
+            pose(shortHand, 2.3f, new Quaternionf().rotateY(-t * 0.02f));
+        }, face, longHand, shortHand);
     }
 
     private void sakuraSpirit(Player p) {
+        ItemDisplay[] flowers = new ItemDisplay[8];
+        for (int i = 0; i < flowers.length; i++) {
+            flowers[i] = fx("fx_flower", p.getLocation().add(0, 1, 0), 0.3f);
+            flowers[i].setBillboard(Display.Billboard.CENTER);
+        }
         anim(30, t -> {
             if (!p.isOnline()) return;
-            Location base = p.getLocation();
-            for (int strand = 0; strand < 2; strand++) {
-                for (int i = 0; i < 10; i++) {
-                    double a = t * 0.45 + i * 0.45 + strand * Math.PI;
-                    dot(base.clone().add(Math.cos(a) * 1.2, i * 0.25, Math.sin(a) * 1.2),
-                            i % 3 == 0 ? 0xFFFFFF : 0xFF8EC0, 1.1f);
-                }
+            for (int i = 0; i < flowers.length; i++) {
+                double a = t * 0.35 + i * Math.PI / 4;
+                Location at = p.getLocation().add(Math.cos(a) * 1.8, 0.4 + (i % 4) * 0.4, Math.sin(a) * 1.8);
+                at.setYaw(0);
+                at.setPitch(0);
+                flowers[i].teleport(at);
             }
-            base.getWorld().spawnParticle(Particle.CHERRY_LEAVES, base.clone().add(0, 2, 0), 5, 1, 0.3, 1, 0);
-        });
-    }
-
-    private void galaxySpirit(AbstractArrow arrow, int ticks) {
-        Vector f = arrow.getVelocity();
-        if (f.lengthSquared() < 0.01) return;
-        f.normalize();
-        for (int i = 0; i < 3; i++) {
-            double a = ticks * 0.6 + i * Math.PI * 2 / 3;
-            dot(rel(arrow.getLocation(), f, 0, Math.cos(a) * 0.7, Math.sin(a) * 0.7),
-                    i == 0 ? 0x8A4CFF : (i == 1 ? 0x40E0FF : 0xFF70D0), 1.3f);
-        }
+            p.getWorld().spawnParticle(Particle.CHERRY_LEAVES, p.getLocation().add(0, 2, 0), 8, 1, 0.3, 1, 0);
+        }, flowers);
     }
 
     private void demonSpirit(Player p) {
-        anim(12, t -> {
+        ItemDisplay demon = fx("fx_demon", p.getLocation().add(0, 2.5, 0), 1.5f);
+        anim(16, t -> {
             if (!p.isOnline()) return;
-            Vector f = p.getLocation().getDirection().setY(0);
-            if (f.lengthSquared() < 0.001) return;
-            f.normalize();
-            Location h = rel(p.getLocation().add(0, 2.4, 0), f, -0.9, 0, t * 0.03);
-            for (int side : new int[]{-1, 1}) {
-                stroke(rel(h, f, 0, side * 0.5, 0.3), rel(h, f, 0, side * 1.2, 0.8), 0x8A0000, 1.3f);
-                stroke(rel(h, f, 0, side * 1.2, 0.8), rel(h, f, 0, side * 1.0, 1.4), 0xFF2000, 1.0f);
-                stroke(rel(h, f, 0, side * 0.6, 0.25), rel(h, f, 0, 0, -0.7), 0xB00000, 1.3f);
-                stroke(rel(h, f, 0, side * 0.15, 0.0), rel(h, f, 0, side * 0.4, 0.15), 0xFFE000, 1.2f);
-            }
-        });
+            Location at = p.getLocation();
+            Vector back = at.getDirection().setY(0);
+            if (back.lengthSquared() < 0.001) return;
+            back.normalize();
+            at.add(back.clone().multiply(-0.9)).add(0, 2.4 + t * 0.03, 0);
+            at.setDirection(back);
+            demon.teleport(at);
+            float size = 1.5f + t * 0.04f;
+            pose(demon, size, new Quaternionf());
+            at.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, at, 3, 0.5, 0.3, 0.5, 0.01);
+        }, demon);
     }
 
     private void soulSpirit(Location from, int count) {
         Location o = from.clone().add(0, 0.8, 0);
-        anim(24, t -> {
+        o.setYaw(0);
+        o.setPitch(0);
+        ItemDisplay[] ghosts = new ItemDisplay[count];
+        for (int i = 0; i < count; i++) {
+            ghosts[i] = fx("fx_ghost", o, 0.5f);
+            ghosts[i].setBillboard(Display.Billboard.CENTER);
+        }
+        anim(30, t -> {
             for (int n = 0; n < count; n++) {
-                double a = t * 0.3 + n * Math.PI * 2 / count;
-                Location head = o.clone().add(Math.cos(a) * 0.8, t * 0.1, Math.sin(a) * 0.8);
-                dot(head, 0xD8FFF0, 2.0f);
-                for (int i = 1; i <= 5; i++) {
-                    double back = a - i * 0.25;
-                    dot(o.clone().add(Math.cos(back) * 0.8, t * 0.1 - i * 0.18, Math.sin(back) * 0.8),
-                            0x30E0A0, 1.5f - i * 0.2f);
-                }
+                double a = t * 0.25 + n * Math.PI * 2 / count;
+                ghosts[n].teleport(o.clone().add(Math.cos(a), t * 0.09, Math.sin(a)));
             }
-            if (t % 6 == 0) o.getWorld().spawnParticle(Particle.SOUL, o, 2, 0.3, 0.3, 0.3, 0.02);
-        });
+            o.getWorld().spawnParticle(Particle.SOUL, o, 1, 0.3, 0.3, 0.3, 0.02);
+        }, ghosts);
     }
 }
