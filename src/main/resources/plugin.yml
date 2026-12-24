@@ -1,5 +1,5 @@
 name: LegendWeapons
-version: '1.0'
+version: '2.0'
 main: yoka.legend.LegendWeapons
 api-version: '1.21'
 author: yoka_sl
