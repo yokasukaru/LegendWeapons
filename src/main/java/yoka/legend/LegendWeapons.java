@@ -62,6 +62,7 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         idKey = new NamespacedKey(this, "id");
         killKey = new NamespacedKey(this, "kills");
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getScheduler().runTaskTimer(this, this::aura, 0L, 4L);
     }
 
     @Override public void onDisable() {
@@ -159,6 +160,8 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         if (!ready(p, id, slot, notify)) return;
         p.sendActionBar(Component.text("✦ " + WEAPONS.get(id).skills()[slot] + " ✦", NamedTextColor.GOLD));
         sound(p.getLocation(), id, slot);
+        stance(p, id);
+        flourish(p, id, slot >= 2);
         switch (id) {
             case 0 -> naga(p, slot);
             case 1 -> hole(p, slot);
@@ -171,6 +174,59 @@ public class LegendWeapons extends JavaPlugin implements Listener {
             case 8 -> berserk(p, slot);
             default -> jiwa(p, slot);
         }
+    }
+
+    // ================= ANIMASI PEGANG & AURA =================
+    private static final Color[] COLORS = {
+        Color.fromRGB(255, 110, 20), Color.fromRGB(160, 60, 255), Color.fromRGB(170, 200, 255), Color.fromRGB(80, 225, 255),
+        Color.fromRGB(255, 130, 180), Color.fromRGB(255, 220, 90), Color.fromRGB(70, 210, 255), Color.fromRGB(150, 100, 255),
+        Color.fromRGB(220, 30, 30), Color.fromRGB(60, 225, 180)};
+
+    // pose jurus selama 12 tick, lalu balik ke pose biasa
+    private void stance(Player p, int id) {
+        if (id == 7) return; // busur sudah punya animasi tarik
+        setModel(p.getInventory().getItemInMainHand(), WEAPONS.get(id).skin() + "_skill");
+        later(12, () -> {
+            for (ItemStack it : p.getInventory().getContents()) {
+                int i = idOf(it);
+                if (i >= 0 && i != 7) setModel(it, WEAPONS.get(i).skin());
+            }
+        });
+    }
+
+    private void setModel(ItemStack it, String model) {
+        ItemMeta m = it.getItemMeta();
+        if (m == null) return;
+        m.setItemModel(new NamespacedKey("yoka", model));
+        it.setItemMeta(m);
+    }
+
+    private int auraTick;
+    private void aura() {
+        auraTick++;
+        for (Player p : getServer().getOnlinePlayers()) {
+            int id = idOf(p.getInventory().getItemInMainHand());
+            if (id < 0 || p.getGameMode() == GameMode.SPECTATOR) continue;
+            double a = auraTick * 0.6;
+            for (int k = 0; k < 2; k++) {
+                Location l = p.getLocation().add(Math.cos(a + k * Math.PI) * 0.7, 0.3 + (auraTick % 8) * 0.2, Math.sin(a + k * Math.PI) * 0.7);
+                p.getWorld().spawnParticle(Particle.DUST, l, 1, 0, 0, 0, 0, new Particle.DustOptions(COLORS[id], 0.9f));
+            }
+        }
+    }
+
+    // lingkaran sihir melebar tiap jurus keluar
+    private void flourish(Player p, int id, boolean big) {
+        Location c = p.getLocation().add(0, 0.15, 0);
+        double max = big ? 4.0 : 2.2;
+        anim(8, t -> {
+            double r = max * (t + 1) / 8.0;
+            for (int i = 0; i < 32; i++) {
+                double a = i * Math.PI / 16 + t * 0.15;
+                c.getWorld().spawnParticle(Particle.DUST, c.clone().add(Math.cos(a) * r, 0, Math.sin(a) * r), 1, 0, 0, 0, 0,
+                        new Particle.DustOptions(COLORS[id], 1.3f));
+            }
+        }, null);
     }
 
     private void sound(Location l, int id, int slot) {
