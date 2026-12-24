@@ -215,18 +215,17 @@ public class LegendWeapons extends JavaPlugin implements Listener {
         }
     }
 
-    // lingkaran sihir melebar tiap jurus keluar
+    // efek gambar beranimasi sesuai warna senjata tiap jurus keluar
     private void flourish(Player p, int id, boolean big) {
-        Location c = p.getLocation().add(0, 0.15, 0);
-        double max = big ? 4.0 : 2.2;
-        anim(8, t -> {
-            double r = max * (t + 1) / 8.0;
-            for (int i = 0; i < 32; i++) {
-                double a = i * Math.PI / 16 + t * 0.15;
-                c.getWorld().spawnParticle(Particle.DUST, c.clone().add(Math.cos(a) * r, 0, Math.sin(a) * r), 1, 0, 0, 0, 0,
-                        new Particle.DustOptions(COLORS[id], 1.3f));
-            }
-        }, null);
+        if (id == 6) return; // Palu Thor punya efek sendiri
+        String skin = WEAPONS.get(id).skin();
+        Location feet = p.getLocation().add(0, 0.2, 0);
+        flash("fx_t_ring_" + skin, feet, new Quaternionf(), 1f, big ? 9f : 4.5f, big ? 24 : 12);
+        flash("fx_t_slash_" + skin, front(p, 2.2), face(p.getEyeLocation().getDirection()).rotateZ(big ? -0.8f : 0.6f), 1f, big ? 5f : 3.5f, 9);
+        if (big) for (int i = 0; i < 4; i++) {
+            double a = i * Math.PI / 2 + Math.PI / 4;
+            flash("fx_t_pillar_" + skin, p.getLocation().add(Math.cos(a) * 3.5, 2, Math.sin(a) * 3.5), new Quaternionf(), 0.5f, 2f, 16);
+        }
     }
 
     private void sound(Location l, int id, int slot) {
@@ -322,18 +321,42 @@ public class LegendWeapons extends JavaPlugin implements Listener {
 
     private void thor(Player p, int s) {
         int d = dmg(6, 10);
-        Consumer<LivingEntity> zap = e -> e.getWorld().strikeLightningEffect(e.getLocation());
+        Consumer<LivingEntity> zap = e -> { e.getWorld().strikeLightningEffect(e.getLocation()); thunder(e.getLocation(), 1.6f); };
+        Vector look = p.getEyeLocation().getDirection();
         switch (s) {
-            case 0 -> wave(p, "fx_hammer", p.getEyeLocation().getDirection(), 16, 1.0, 1.8f, Particle.ELECTRIC_SPARK, d, true, zap);
-            case 1 -> { for (int k = -2; k <= 2; k++) wave(p, "fx_bolt", p.getEyeLocation().getDirection().rotateAroundY(k * 0.2), 8, 1.3, 1.0f, Particle.ELECTRIC_SPARK, d * 0.3, false, null); }
+            case 0 -> { flash("fx_t_slash", front(p, 2), face(look).rotateZ(0.5f), 1.5f, 4f, 8);
+                wave(p, "thor", look, 16, 1.0, 1.4f, Particle.ELECTRIC_SPARK, d, true, zap); }
+            case 1 -> { for (int k = 0; k < 3; k++) { float roll = k % 2 == 0 ? 0.8f : -0.8f;
+                    later(k * 4, () -> { Location l = front(p, 2.5); flash("fx_t_slash", l, face(flat(p)).rotateZ(roll), 1f, 4.5f, 7);
+                        strike(p, l, 3, d * 0.4, null); }); } }
             case 2 -> { Location c = target(p, 18);
+                flash("fx_t_ring", c, new Quaternionf(), 2f, 11f, 80);
                 anim(80, t -> { spawnDust(c.clone().add(0, 7, 0), Color.fromRGB(70, 80, 110), 40, 4);
-                    if (t % 8 == 0) { Location l = scatter(c, 5); l.getWorld().strikeLightningEffect(l); bolt(l); strike(p, l, 2.5, d * 0.7, null); } }, null); }
+                    if (t % 8 == 0) { Location l = scatter(c, 5); l.getWorld().strikeLightningEffect(l); thunder(l, 2.2f); strike(p, l, 2.5, d * 0.7, null); } }, null); }
             default -> { p.setVelocity(new Vector(0, 0.6, 0));
                 later(14, () -> { Location c = p.getLocation(); sound(c, 6, 3);
-                    nova(p, c, "fx_rock", 18, 7, 1.5f, Particle.ELECTRIC_SPARK, d * 1.3, e -> e.setVelocity(new Vector(0, 0.8, 0)));
-                    pillars(p, c, "fx_bolt", 8, 4, 30, 2.5f, Particle.ELECTRIC_SPARK, d * 0.5, null); }); }
+                    flash("fx_t_ring", c.clone().add(0, 0.2, 0), new Quaternionf(), 1f, 14f, 14);
+                    thunder(c, 4f);
+                    for (int i = 0; i < 6; i++) { double a = i * Math.PI / 3; thunder(c.clone().add(Math.cos(a) * 4.5, 0, Math.sin(a) * 4.5), 2f); }
+                    nova(p, c, "fx_rock", 12, 7, 1.2f, Particle.ELECTRIC_SPARK, d * 1.3, e -> e.setVelocity(new Vector(0, 0.8, 0))); }); }
         }
+    }
+
+    // efek gambar beranimasi: muncul, membesar, lalu mengecil
+    private void flash(String model, Location at, Quaternionf rot, float from, float to, int life) {
+        Location l = at.clone(); l.setYaw(0); l.setPitch(0);
+        ItemDisplay d = fx(model, l, from);
+        anim(life, t -> {
+            float grow = Math.min(1f, (t + 1) / 6f);
+            float fade = Math.min(1f, (life - t) / 4f);
+            pose(d, (from + (to - from) * grow) * fade, new Quaternionf(rot));
+        }, () -> removeFx(d));
+    }
+
+    // pilar petir
+    private void thunder(Location at, float size) {
+        flash("fx_t_pillar", at.clone().add(0, size, 0), new Quaternionf(), size * 0.4f, size, 9);
+        at.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, at, 30, 0.5, 0.5, 0.5, 0.4);
     }
 
     private void galaxy(Player p, int s) {
